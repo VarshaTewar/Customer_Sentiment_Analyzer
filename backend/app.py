@@ -63,13 +63,20 @@ def bulk_predict():
 
     vectors = vectorizer.transform(reviews)
     predictions = model.predict(vectors)
+    probs_list = model.predict_proba(vectors)
 
     results = []
+    labels = model.classes_
 
-    for review, label in zip(reviews, predictions):
+    for review, label, probs in zip(reviews, predictions, probs_list):
+        prob_dict = dict(zip(labels, probs))
+        
         record = {
             "review": review,
             "label": label,
+            "positive": round(prob_dict.get("positive", 0), 2),
+            "negative": round(prob_dict.get("negative", 0), 2),
+            "neutral": round(prob_dict.get("neutral", 0), 2),
             "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         }
         sentiment_history.append(record)
@@ -79,7 +86,6 @@ def bulk_predict():
         "total_reviews": len(results),
         "results": results
     })
-
 
 # -------------------------------
 # SENTIMENT HISTORY
