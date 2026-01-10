@@ -1,65 +1,96 @@
 from flask import Flask, request, jsonify
-from flask_cors import CORS  
+from flask_cors import CORS
 import pickle
-import re
+import datetime
 
 app = Flask(__name__)
-CORS(app) 
+CORS(app)
 
-# Load model & vectorizer
+# Load ML model and vectorizer
 model = pickle.load(open("sentiment_model.pkl", "rb"))
 vectorizer = pickle.load(open("vectorizer.pkl", "rb"))
 
-def clean_text(text):
-    text = text.lower()
-    text = re.sub(r"[^a-z\s]", "", text)
-    return text
+# In-memory history store
+sentiment_history = []
+
 
 @app.route("/")
 def home():
     return "AI Customer Sentiment Analyzer API is running"
 
-@app.route("/analyze", methods=["POST"])
-def analyze_sentiment():
+
+# -------------------------------
+# SINGLE REVIEW PREDICTION
+# -------------------------------
+@app.route("/predict", methods=["POST"])
+def predict_sentiment():
     data = request.get_json()
+    review = data.get("review", "")
 
-    if "review" not in data:
-        return jsonify({"error": "No review provided"}), 400
+    if not review:
+        return jsonify({"error": "Review text is required"}), 400
 
-    review = clean_text(data["review"])
-    review_vec = vectorizer.transform([review])
-    prediction = model.predict(review_vec)[0]
-    confidence = max(model.predict_proba(review_vec)[0])
+    vector = vectorizer.transform([review])
+    prediction = model.predict(vector)[0]
+    probs = model.predict_proba(vector)[0]
 
-    return jsonify({
-        "review": data["review"],
-        "sentiment": prediction,
-        "confidence": round(confidence, 2)
-    })
+    labels = model.classes_
+    prob_dict = dict(zip(labels, probs))
 
-@app.route("/analyze-batch", methods=["POST"])
-def analyze_batch():
+    result = {
+        "review": review,
+        "label": prediction,
+        "positive": round(prob_dict.get("Positive", 0), 2),
+        "negative": round(prob_dict.get("Negative", 0), 2),
+        "neutral": round(prob_dict.get("Neutral", 0), 2),
+        "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    }
+
+    sentiment_history.append(result)
+    return jsonify(result)
+
+
+# -------------------------------
+# BULK REVIEW ANALYSIS
+# -------------------------------
+@app.route("/bulk-predict", methods=["POST"])
+def bulk_predict():
     data = request.get_json()
     reviews = data.get("reviews", [])
 
+    if not reviews or not isinstance(reviews, list):
+        return jsonify({"error": "List of reviews required"}), 400
+
+    vectors = vectorizer.transform(reviews)
+    predictions = model.predict(vectors)
+
     results = []
 
-    for review in reviews:
-        cleaned = clean_text(review)
-        vec = vectorizer.transform([cleaned])
-        sentiment = model.predict(vec)[0]
-        results.append(sentiment)
-
-    summary = {
-        "positive": results.count("positive"),
-        "neutral": results.count("neutral"),
-        "negative": results.count("negative")
-    }
+    for review, label in zip(reviews, predictions):
+        record = {
+            "review": review,
+            "label": label,
+            "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        }
+        sentiment_history.append(record)
+        results.append(record)
 
     return jsonify({
-        "summary": summary,
-        "total_reviews": len(reviews)
+        "total_reviews": len(results),
+        "results": results
     })
+
+
+# -------------------------------
+# SENTIMENT HISTORY
+# -------------------------------
+@app.route("/history", methods=["GET"])
+def get_history():
+    return jsonify({
+        "count": len(sentiment_history),
+        "history": sentiment_history
+    })
+
 
 if __name__ == "__main__":
     app.run(debug=True)
